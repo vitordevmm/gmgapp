@@ -6,6 +6,9 @@ if (-not $branch) { throw 'Nenhuma branch Git ativa.' }
 Write-Host 'Observando alterações. A cada lote estável, faz commit e envia para o GitHub. Ctrl+C encerra.'
 $pendingPush = $false
 while ($true) {
+  $activeBranch = (git branch --show-current).Trim()
+  if (-not $activeBranch) { throw 'Nenhuma branch Git ativa.' }
+  if ($activeBranch -ne $branch) { $branch = $activeBranch; Write-Host "Branch ativa: $branch" }
   $first = (git status --porcelain --untracked-files=normal) -join "`n"
   Start-Sleep -Seconds 10
   if (-not $first) {
