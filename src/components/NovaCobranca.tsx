@@ -65,7 +65,8 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const saveAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
-  const saveEnabled = import.meta.env.VITE_GMG_COBRANCA_RPC_ENABLED === 'true';
+  // RPC validada no projeto de testes e instalada na produção em 14/12/2026.
+  const saveEnabled = true;
 
   useEffect(() => {
     let alive = true;
