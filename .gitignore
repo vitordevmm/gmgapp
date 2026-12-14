@@ -10,4 +10,5 @@ tasks/
 tests/
 AGENTS.md
 skills-lock.json
+backups/
 *.log
