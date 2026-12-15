@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { fetchAllRowsReadOnly, supabase } from '../lib/supabase';
 import { printFullReportElement } from '../lib/printReport';
+import { chooseDefaultPaymentItems } from '../lib/paymentSelection';
 import {
   SingleDatePicker,
   RangeDatePicker,
@@ -541,6 +542,16 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
     );
   }, [openIndividualItems]);
 
+  // Há históricos legados cujo status pendente não corresponde ao débito atual.
+  // A seleção inicial prioriza os lançamentos recentes até cobrir o saldo real.
+  const defaultPaymentItemUids = useMemo(() => chooseDefaultPaymentItems(openIndividualItems.map((item) => ({
+    uid: item.uid,
+    remaining: item.restanteItem,
+    blocked: Number(item.parentCobranca.valor_pago || 0) > 0
+      && Array.isArray(item.parentCobranca.itens_json)
+      && !item.parentCobranca.itens_json.some((row) => typeof row.valor_pago_item === 'number'),
+  })), Number(empresa.debito || 0)), [openIndividualItems, empresa.debito]);
+
   // Abastecimentos individuais filtrados por Placa e Período
   const filteredIndividualItems = useMemo(() => {
     const placaQuery = placaFilter.trim().toUpperCase();
@@ -609,7 +620,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
     setPayChequeBomPara('');
     setPayObservacao('');
     setPayFile(null);
-    setSelectedItemUids(openIndividualItems.map((it) => it.uid));
+    setSelectedItemUids(defaultPaymentItemUids);
     setPayError(null);
     setPayModalOpen(true);
   };
@@ -643,14 +654,14 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
       selecionados.reduce((acc, it) => acc + it.restanteItem, 0).toFixed(2)
     );
 
-    const valorAbatidoNosAbastecimentos = Math.min(valorDigitado, totalSelecionado);
+    const valorAbatidoNosAbastecimentos = Math.min(valorDigitado, totalSelecionado, Math.max(0, Number(empresa.debito || 0)));
     const saldoDevedorRestanteSelecionados = Math.max(
       0,
-      Number((totalSelecionado - valorDigitado).toFixed(2))
+      Number((totalSelecionado - valorAbatidoNosAbastecimentos).toFixed(2))
     );
     const sobraParaCredito = Math.max(
       0,
-      Number((valorDigitado - totalSelecionado).toFixed(2))
+      Number((valorDigitado - valorAbatidoNosAbastecimentos).toFixed(2))
     );
 
     const placasSelecionadas = new Set<string>();
@@ -678,7 +689,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
       isSinglePlacaTarget,
       targetPlacaIndividual,
     };
-  }, [payAmountInput, openIndividualItems, selectedItemUids, isAllOpenSelected]);
+  }, [payAmountInput, openIndividualItems, selectedItemUids, isAllOpenSelected, empresa.debito]);
 
   const handleConfirmRegisterPayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -713,16 +724,25 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
     // A chave é preservada em uma tentativa repetida após perda de rede.
     const rpcAllocations: { cobranca_id: string; item_index: number; valor: number }[] = [];
     let available = valorDigitado;
+    let companyDebtRemaining = Math.max(0, Number(empresa.debito || 0));
     for (const item of selecionados) {
-      const applied = Math.min(available, item.restanteItem);
+      const applied = Math.min(available, item.restanteItem, companyDebtRemaining);
       if (applied <= 0) break;
+      const legacyPartiallyPaid = Number(item.parentCobranca.valor_pago || 0) > 0
+        && Array.isArray(item.parentCobranca.itens_json)
+        && !item.parentCobranca.itens_json.some((row) => typeof row.valor_pago_item === 'number');
+      if (legacyPartiallyPaid) {
+        setPayError('Esta cobrança antiga já teve pagamento parcial sem detalhamento por abastecimento. Revise o histórico e selecione outra cobrança para este pagamento.');
+        return;
+      }
       rpcAllocations.push({ cobranca_id: item.cobrancaId, item_index: item.itemIndex, valor: Number(applied.toFixed(2)) });
       available = Number((available - applied).toFixed(2));
+      companyDebtRemaining = Number((companyDebtRemaining - applied).toFixed(2));
     }
-    const plateVehicle = isSinglePlacaTarget && targetPlacaIndividual && available > 0
+    const plateVehicle = rpcAllocations.length > 0 && isSinglePlacaTarget && targetPlacaIndividual && available > 0
       ? veiculosEmpresa.find((vehicle) => vehicle.placa.trim().toUpperCase() === targetPlacaIndividual)
       : null;
-    if (isSinglePlacaTarget && targetPlacaIndividual && available > 0 && !plateVehicle) {
+    if (rpcAllocations.length > 0 && isSinglePlacaTarget && targetPlacaIndividual && available > 0 && !plateVehicle) {
       setPayError('Cadastre a placa antes de lançar um pagamento com crédito específico nela.');
       return;
     }
@@ -759,16 +779,25 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
       if (typeof paymentId !== 'string' || !paymentId) throw new Error('O banco não confirmou o pagamento. Consulte o histórico antes de tentar novamente.');
       paymentAttempt.current = null;
       setPayModalOpen(false);
-      await loadEmpresaHistory();
-      const { data: currentCompany } = await supabase.from('empresas').select('*').eq('id', empresa.id).single();
-      if (currentCompany) onEmpresaUpdated(currentCompany as EmpresaRow);
-      if (plateVehicle) {
-        const { data: currentVehicle } = await supabase.from('veiculos').select('*').eq('id', plateVehicle.id).single();
-        if (currentVehicle) onVeiculoUpdated(currentVehicle as VeiculoRow);
+      let refreshFailed = false;
+      try {
+        await loadEmpresaHistory();
+        const { data: currentCompany } = await supabase.from('empresas').select('*').eq('id', empresa.id).single();
+        if (currentCompany) onEmpresaUpdated(currentCompany as EmpresaRow);
+        if (plateVehicle) {
+          const { data: currentVehicle } = await supabase.from('veiculos').select('*').eq('id', plateVehicle.id).single();
+          if (currentVehicle) onVeiculoUpdated(currentVehicle as VeiculoRow);
+        }
+      } catch {
+        refreshFailed = true;
       }
-      onTriggerUndoNotification(`Pagamento de ${formatBRL(valorDigitado)} registrado com segurança.`);
+      onTriggerUndoNotification(refreshFailed
+        ? `Pagamento de ${formatBRL(valorDigitado)} registrado. Atualize a página para conferir o histórico.`
+        : `Pagamento de ${formatBRL(valorDigitado)} registrado com segurança.`);
     } catch (cause) {
-      setPayError(cause instanceof Error ? cause.message : 'Não foi possível registrar o pagamento.');
+      const detail = cause && typeof cause === 'object' && 'message' in cause && typeof cause.message === 'string'
+        ? cause.message : cause instanceof Error ? cause.message : '';
+      setPayError(detail || 'Não foi possível registrar o pagamento. Confira o histórico antes de tentar novamente.');
     } finally {
       setSubmittingPayment(false);
     }
@@ -2035,6 +2064,11 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                   )}
                 </div>
 
+                {somaTotalEmAberto > Math.max(0, Number(empresa.debito || 0)) + 0.01 && (
+                  <p role="status" className="mx-4 my-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    O histórico marcado como pendente soma {formatBRL(somaTotalEmAberto)}, mas o débito atual da empresa é {formatBRL(Number(empresa.debito || 0))}. Confira os abastecimentos selecionados; o abatimento fica limitado ao débito atual.
+                  </p>
+                )}
                 {openIndividualItems.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-500">
                     Esta empresa não possui abastecimentos pendentes no momento. Qualquer valor
