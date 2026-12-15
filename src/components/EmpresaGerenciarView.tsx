@@ -27,6 +27,7 @@ import {
   MoreHorizontal,
   Calculator,
   Clock,
+  Truck,
 } from 'lucide-react';
 import { fetchAllRowsReadOnly, supabase } from '../lib/supabase';
 import { printFullReportElement } from '../lib/printReport';
@@ -784,10 +785,8 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
         await loadEmpresaHistory();
         const { data: currentCompany } = await supabase.from('empresas').select('*').eq('id', empresa.id).single();
         if (currentCompany) onEmpresaUpdated(currentCompany as EmpresaRow);
-        if (plateVehicle) {
-          const { data: currentVehicle } = await supabase.from('veiculos').select('*').eq('id', plateVehicle.id).single();
-          if (currentVehicle) onVeiculoUpdated(currentVehicle as VeiculoRow);
-        }
+        const { data: currentVehicles } = await supabase.from('veiculos').select('*').eq('empresa_id', empresa.id);
+        for (const currentVehicle of currentVehicles || []) onVeiculoUpdated(currentVehicle as VeiculoRow);
       } catch {
         refreshFailed = true;
       }
@@ -1095,6 +1094,9 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
     (total, veiculo) => total + Math.round(Number(veiculo.credito || 0) * 100), 0
   );
   const creditoTotalReais = (creditoGeralCentavos + creditoPlacasCentavos) / 100;
+  const veiculosOrdenados = [...veiculosEmpresa].sort((a, b) => a.placa.localeCompare(b.placa, 'pt-BR', { numeric: true }));
+  const debitoTotalVeiculos = veiculosOrdenados.reduce((total, vehicle) => total + Math.round(Number(vehicle.debito || 0) * 100), 0) / 100;
+  const creditoTotalVeiculos = veiculosOrdenados.reduce((total, vehicle) => total + Math.round(Number(vehicle.credito || 0) * 100), 0) / 100;
 
   if (loadingHistory) return <LoadingSkeleton kind="detail" label="Carregando dados da empresa" />;
 
@@ -1913,6 +1915,15 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
           </div>
         )}
       </div>
+
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs" aria-label="Veículos da empresa">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
+          <div className="flex items-center gap-2.5"><Truck className="h-5 w-5 text-blue-600" /><div><h3 className="font-extrabold text-slate-900">Veículos da empresa</h3><p className="text-xs text-slate-500">{veiculosOrdenados.length} placa(s) cadastrada(s)</p></div></div>
+          <div className="flex flex-wrap gap-2 text-xs font-bold"><span className="rounded-lg bg-red-50 px-3 py-2 text-red-700">Débitos das placas: {formatBRL(debitoTotalVeiculos)}</span><span className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-700">Créditos das placas: {formatBRL(creditoTotalVeiculos)}</span></div>
+        </div>
+        {veiculosOrdenados.length ? <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm"><thead className="bg-slate-100 text-xs uppercase text-slate-600"><tr><th className="px-5 py-3 text-left">Placa</th><th className="px-5 py-3 text-left">Modelo</th><th className="px-5 py-3 text-right">Débito</th><th className="px-5 py-3 text-right">Crédito</th></tr></thead><tbody>{veiculosOrdenados.map((vehicle) => <tr key={vehicle.id} className="border-t border-slate-100"><td className="px-5 py-3 font-extrabold text-blue-700">{vehicle.placa}</td><td className="px-5 py-3 text-slate-600">{vehicle.modelo || 'Não informado'}</td><td className="px-5 py-3 text-right font-bold tabular-nums text-red-700">{formatBRL(Number(vehicle.debito || 0))}</td><td className="px-5 py-3 text-right font-bold tabular-nums text-emerald-700">{formatBRL(Number(vehicle.credito || 0))}</td></tr>)}</tbody></table></div> : <p className="px-5 py-8 text-center text-sm text-slate-500">Nenhum veículo cadastrado nesta empresa. As placas importadas em novas cobranças são cadastradas automaticamente.</p>}
+        <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">Os saldos das placas podem diferir do saldo geral da empresa quando há abastecimentos sem placa ou lançamentos antigos.</p>
+      </section>
 
       {/* =====================================================================
           POP-UP 1: REGISTRAR PAGAMENTO (Abastecimentos Separados por Data e Placa)
