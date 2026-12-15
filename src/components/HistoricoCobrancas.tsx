@@ -132,7 +132,7 @@ export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
       if (row.items.every((item) => saved.has(signature(item)))) row.status = 'Já cobrado';
       else if (companyCharges.some((charge) => charge.data_cobranca === row.date)) row.status = 'Conferir';
     }
-    return [...groups.values()].sort((a, b) => a.status.localeCompare(b.status) || a.sourceNames[0].localeCompare(b.sourceNames[0], 'pt-BR'));
+    return [...groups.values()].sort((a, b) => a.sourceNames[0].localeCompare(b.sourceNames[0], 'pt-BR', { sensitivity: 'base', numeric: true }) || a.date.localeCompare(b.date));
   }, [fuelings, visibleCompanies, visibleAnalysisCharges, analysisCharges]);
   const addFile = async (file: File | null) => {
     if (!file) return;

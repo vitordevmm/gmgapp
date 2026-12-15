@@ -2762,7 +2762,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
               <div className="gmg-printable-scroll-body p-6 overflow-y-auto space-y-6 bg-[#F8FAFC]">
                 {/* 1. Resumo Geral Consolidado + Conta que Foi Feita */}
                 <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className={`grid grid-cols-1 gap-4 ${somaTotalCreditosUsados + somaPagamentosParciais > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                         1. Valor Total Bruto (Sem Desconto)
@@ -2775,7 +2775,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                    {somaTotalCreditosUsados + somaPagamentosParciais > 0 && <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 block">
                         2. (-) Créditos Utilizados & Abatidos
                       </span>
@@ -2785,11 +2785,11 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                       <span className="text-[11px] text-emerald-700">
                         Créditos em litros/R$ ({formatBRL(somaTotalCreditosUsados)}) + Pago parcial ({formatBRL(somaPagamentosParciais)})
                       </span>
-                    </div>
+                    </div>}
 
                     <div className="p-4 rounded-xl bg-red-50/80 border border-red-200">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-red-800 block">
-                        3. (=) Valor Final Após Descontar
+                        {somaTotalCreditosUsados + somaPagamentosParciais > 0 ? '3. (=) Valor Final Após Descontar' : '2. Valor Final a Pagar'}
                       </span>
                       <div className="text-2xl font-extrabold text-red-600 mt-1 tabular-nums">
                         {formatBRL(somaFinalRestanteAPagar)}
@@ -2877,11 +2877,12 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
 
                       <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-sm font-extrabold text-white">
                         <span>
-                          CONTA FINAL: {formatBRL(somaBrutaTotal)} −{' '}
-                          {formatBRL(somaTotalCreditosUsados + somaPagamentosParciais)} =
+                          {somaTotalCreditosUsados + somaPagamentosParciais > 0
+                            ? <>CONTA FINAL: {formatBRL(somaBrutaTotal)} − {formatBRL(somaTotalCreditosUsados + somaPagamentosParciais)} =</>
+                            : 'VALOR FINAL A PAGAR:'}
                         </span>
                         <span className="text-amber-400 text-base tabular-nums">
-                          {formatBRL(somaFinalRestanteAPagar)} (Valor Final Após Descontar)
+                          {formatBRL(somaFinalRestanteAPagar)}
                         </span>
                       </div>
                     </div>
@@ -2994,7 +2995,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                             Conta Realizada neste Abastecimento ({formatISODateBR(b.cob.data_cobranca)}):
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div className={`grid grid-cols-1 gap-3 ${hasAnyCreditUsed ? 'md:grid-cols-2' : ''}`}>
                             {/* Coluna Esquerda: Composição do Valor Total Bruto */}
                             <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1">
                               <span className="text-[10px] font-bold uppercase text-slate-400 block">
@@ -3037,16 +3038,11 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                             </div>
 
                             {/* Coluna Direita: Créditos Descontados e Valor Final */}
-                            <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1">
+                            {hasAnyCreditUsed && <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1">
                               <span className="text-[10px] font-bold uppercase text-slate-400 block">
                                 Desconto de Créditos & Valor Final
                               </span>
 
-                              {!hasAnyCreditUsed ? (
-                                <div className="text-slate-500 italic">
-                                  Nenhum crédito ou pagamento parcial abatido nesta nota.
-                                </div>
-                              ) : (
                                 <>
                                   {b.credLitS10 > 0 && (
                                     <div className="flex justify-between text-emerald-700 font-semibold">
@@ -3106,7 +3102,6 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                                     </div>
                                   )}
                                 </>
-                              )}
 
                               <div className="pt-1.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 font-extrabold text-slate-900">
                                 <span>
@@ -3117,7 +3112,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                                   {formatBRL(b.valorFinalAposDescontar)} (Valor Final)
                                 </span>
                               </div>
-                            </div>
+                            </div>}
                           </div>
                         </div>
                       </div>

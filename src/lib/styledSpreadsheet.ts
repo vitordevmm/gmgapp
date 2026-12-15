@@ -65,6 +65,16 @@ export function makeStyledSheet(rows: Row[], widths?: number[], title = '') {
 
 export function exportStyledBook(filename: string, sheets: SheetSpec[]) {
   const book = XLSX.utils.book_new();
-  for (const spec of sheets) XLSX.utils.book_append_sheet(book, makeStyledSheet(spec.rows, spec.widths, spec.title), spec.title);
+  for (const spec of sheets) {
+    const nameColumn = ['Empresa no Excel', 'Empresa no arquivo', 'Empresa', 'Nome'].find((key) => spec.rows.some((row) => Object.prototype.hasOwnProperty.call(row, key)));
+    const rows = nameColumn ? [...spec.rows].sort((a, b) => {
+      const first = String(a[nameColumn] || '').trim();
+      const second = String(b[nameColumn] || '').trim();
+      if (!first) return second ? 1 : 0;
+      if (!second) return -1;
+      return first.localeCompare(second, 'pt-BR', { sensitivity: 'base', numeric: true });
+    }) : spec.rows;
+    XLSX.utils.book_append_sheet(book, makeStyledSheet(rows, spec.widths, spec.title), spec.title);
+  }
   XLSX.writeFile(book, filename);
 }
