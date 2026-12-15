@@ -410,8 +410,9 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
   const [submittingPayment, setSubmittingPayment] = useState<boolean>(false);
   const [payError, setPayError] = useState<string | null>(null);
   const paymentAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
-  const paymentRpcEnabled = import.meta.env.VITE_GMG_PAYMENT_RPC_ENABLED === 'true';
-  const priceRpcEnabled = import.meta.env.VITE_GMG_PRICE_RPC_ENABLED === 'true';
+  // RPCs instaladas e verificadas na produção em 15/12/2026.
+  const paymentRpcEnabled = true;
+  const priceRpcEnabled = true;
 
   // Pop-up: Editar Abastecimento Individual (Litros, Preço, Valores)
   const [editingItem, setEditingItem] = useState<IndividualFuelingItem | null>(null);

@@ -11,7 +11,8 @@ type Row = { id: string; empresa_id: string | null; nota_fiscal?: string | null;
 type Company = { id: string; nome: string; posto: string | null };
 type Form = { company: string; date: string; invoice: string; fuel: Fuel; liters: string; price: string; note: string };
 const PAGE_SIZE = 20;
-const writeEnabled = import.meta.env.VITE_GMG_STOCK_WRITE_ENABLED === 'true';
+// Migração do estoque instalada e conferida na produção em 15/12/2026.
+const writeEnabled = true;
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
 const emptyForm = (): Form => ({ company: '', date: today(), invoice: '', fuel: 'S10', liters: '', price: '', note: '' });
 const litersLabel = (n: number) => `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 }).format(n)} L`;
