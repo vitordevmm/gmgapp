@@ -434,6 +434,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
   const [editPagBomPara, setEditPagBomPara] = useState<string>('');
   const [editPagObs, setEditPagObs] = useState<string>('');
   const [editPagError, setEditPagError] = useState<string | null>(null);
+  const editPaymentAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
   // Pop-up: Relatório / Ver Planilha (Estilo Fiel à img 03: separado por Placa com Subtotais + Imprimir/PDF)
   const [reportModal, setReportModal] = useState<{
@@ -873,6 +874,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
      LÓGICA DE EDITAR E EXCLUIR PAGAMENTO (COM CONFIRMAÇÃO E REVERSÃO 5s)
      ========================================================================== */
   const handleOpenEditPagamento = (pag: PagamentoRow) => {
+    editPaymentAttempt.current = null;
     setEditingPagamento(pag);
     setEditPagDate(pag.data_pagamento || toISODateString(new Date()));
     setEditPagMethod(pag.metodo_pagamento || 'Pix');
@@ -886,18 +888,21 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
     e.preventDefault();
     if (!editingPagamento) return;
 
-    const novoValor = Number(editPagValor.replace(',', '.'));
-    if (Number.isNaN(novoValor) || novoValor <= 0) {
+    const valorTexto = editPagValor.trim();
+    const novoValor = Number(valorTexto.includes(',') ? valorTexto.replace(/\./g, '').replace(',', '.') : valorTexto);
+    if (!Number.isFinite(novoValor) || novoValor <= 0 || novoValor > 100000000 || Math.round(novoValor * 100) !== novoValor * 100) {
       setEditPagError('Informe um valor pago válido.');
       return;
     }
 
     const pagSnapshot = { ...editingPagamento };
     const finalValor = Number(novoValor.toFixed(2));
-    if (finalValor !== Number(pagSnapshot.valor)) {
-      setEditPagError('Para alterar o valor, é preciso reverter o pagamento com os saldos e abastecimentos na mesma transação. Essa operação ainda está em preparação.');
-      return;
+    const valorAlterado = finalValor !== Number(pagSnapshot.valor);
+    const fingerprintEdicao = JSON.stringify([pagSnapshot.id, finalValor, editPagDate, editPagMethod, editPagObs.trim(), editPagBomPara]);
+    if (!editPaymentAttempt.current || editPaymentAttempt.current.fingerprint !== fingerprintEdicao) {
+      editPaymentAttempt.current = { fingerprint: fingerprintEdicao, key: crypto.randomUUID() };
     }
+    const chaveEdicao = editPaymentAttempt.current.key;
 
     onRequestConfirmation({
       title: 'Confirmar Edição de Pagamento?',
@@ -907,6 +912,42 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
       confirmLabel: 'Confirmar Edição',
       variant: 'edit',
       onConfirm: async () => {
+        if (valorAlterado) {
+          const { data: edicaoId, error: rpcError } = await supabase.rpc('gmg_editar_valor_pagamento_v1', {
+            p_chave: chaveEdicao,
+            p_pagamento_id: pagSnapshot.id,
+            p_novo_valor: finalValor,
+            p_data: editPagDate,
+            p_metodo: editPagMethod,
+            p_observacao: editPagObs.trim() || null,
+            p_bom_para: editPagMethod === 'Cheque' && editPagBomPara ? editPagBomPara : null,
+          });
+          if (rpcError) throw new Error(rpcError.message);
+          if (typeof edicaoId !== 'string' || !edicaoId) throw new Error('A edição não foi confirmada pelo banco. Atualize o histórico antes de tentar novamente.');
+          editPaymentAttempt.current = null;
+          setEditingPagamento(null);
+          try {
+            await loadEmpresaHistory();
+            const [company, vehicles] = await Promise.all([
+              supabase.from('empresas').select('*').eq('id', empresa.id).single(),
+              supabase.from('veiculos').select('*').eq('empresa_id', empresa.id),
+            ]);
+            if (company.data) onEmpresaUpdated(company.data as EmpresaRow);
+            for (const vehicle of vehicles.data || []) onVeiculoUpdated(vehicle as VeiculoRow);
+          } catch { /* A gravação já foi confirmada. Uma atualização posterior pode ser feita na tela. */ }
+          onTriggerUndoNotification('Valor do pagamento recalculado nos abastecimentos.', async () => {
+            const { error: undoError } = await supabase.rpc('gmg_desfazer_edicao_pagamento_v1', { p_edicao_id: edicaoId });
+            if (undoError) throw new Error(undoError.message);
+            await loadEmpresaHistory();
+            const [company, vehicles] = await Promise.all([
+              supabase.from('empresas').select('*').eq('id', empresa.id).single(),
+              supabase.from('veiculos').select('*').eq('empresa_id', empresa.id),
+            ]);
+            if (company.data) onEmpresaUpdated(company.data as EmpresaRow);
+            for (const vehicle of vehicles.data || []) onVeiculoUpdated(vehicle as VeiculoRow);
+          });
+          return;
+        }
         const patch: Partial<PagamentoRow> = {
           data_pagamento: editPagDate,
           metodo_pagamento: editPagMethod,
@@ -2332,10 +2373,11 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                 <input
                   type="text"
                   value={editPagValor}
-                  readOnly
-                  title="Alteração do valor depende da reversão transacional do pagamento"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-sm font-extrabold"
+                  onChange={(event) => setEditPagValor(event.target.value)}
+                  inputMode="decimal"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-extrabold"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">Ao salvar, o valor é redistribuído entre os abastecimentos pendentes. O excedente vira crédito.</p>
               </div>
 
               {editPagMethod === 'Cheque' && (
