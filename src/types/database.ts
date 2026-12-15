@@ -40,6 +40,7 @@ export interface VeiculoRow {
 }
 
 export interface CobrancaItemJson {
+  excluido?: boolean;
   placa?: string;
   litros?: number;
   empresa?: string;
@@ -59,6 +60,7 @@ export interface CobrancaItemJson {
 }
 
 export interface CobrancaRow {
+  excluida?: boolean;
   id: string;
   empresa_id: string;
   veiculo_id: string | null;
@@ -101,6 +103,7 @@ export interface PagamentoRow {
 }
 
 export interface CobrancaSummaryRow {
+  excluida?: boolean;
   id: string;
   empresa_id: string;
   data_cobranca: string;

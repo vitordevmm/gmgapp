@@ -8,6 +8,7 @@ import { printFullReportElement } from '../lib/printReport';
 import type { CobrancaItemJson, CobrancaRow, EmpresaRow, PostoName } from '../types/database';
 import { CustomFileInput, CustomSelect, type CustomSelectOption } from './CustomUI';
 import Pagination from './Pagination';
+import { ConfirmActionModal, TimedUndoToast, type PendingConfirmation, type UndoNotification } from './SafetyConfirmAndUndo';
 
 interface Props { selectedPosto: PostoName }
 type StatusFilter = 'todos' | 'Pago' | 'Pendente';
@@ -33,7 +34,7 @@ const unitPrice = (charge: CobrancaRow, fuel: string) => fuel.toUpperCase().incl
 const itemUnitPrice = (charge: CobrancaRow, item: CobrancaItemJson) =>
   Number(item.preco_unitario ?? unitPrice(charge, item.tipo_combustivel || 'S10'));
 const PAGE_SIZE = 20;
-const DETAIL_COLUMNS = 'id,empresa_id,veiculo_id,data_cobranca,litros_s10,litros_s500,litros_arla,preco_s10,preco_s500,preco_arla,valor_total,valor_liquido,valor_pago,status,data_pagamento,url_comprovante,created_at,itens_json,credito_reais_usado,credito_placa_usado,litros_s10_credito_usado,litros_s500_credito_usado,litros_arla_credito_usado';
+const DETAIL_COLUMNS = 'id,empresa_id,veiculo_id,data_cobranca,litros_s10,litros_s500,litros_arla,preco_s10,preco_s500,preco_arla,valor_total,valor_liquido,valor_pago,status,data_pagamento,url_comprovante,created_at,itens_json,credito_reais_usado,credito_placa_usado,litros_s10_credito_usado,litros_s500_credito_usado,litros_arla_credito_usado,excluida';
 
 export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
   const [companies, setCompanies] = useState<EmpresaRow[]>([]);
@@ -59,12 +60,50 @@ export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
   const [fuelings, setFuelings] = useState<ImportedFueling[]>([]);
   const [analysisError, setAnalysisError] = useState('');
   const [parsing, setParsing] = useState(false);
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  const [confirmExecuting, setConfirmExecuting] = useState(false);
+  const [undoToast, setUndoToast] = useState<UndoNotification | null>(null);
+
+  const refreshCharges = async () => {
+    const rows = await fetchAllRowsReadOnly<CobrancaRow>('cobrancas',
+      'id,empresa_id,data_cobranca,litros_s10,litros_s500,litros_arla,valor_total,valor_liquido,status,created_at,excluida');
+    setCharges(rows);
+    setAnalysisCharges(null);
+  };
+  const requestDeleteCharge = (charge: CobrancaRow) => {
+    const key = crypto.randomUUID();
+    setPendingConfirmation({
+      title: 'Excluir cobrança inteira?',
+      description: `A cobrança de ${byCompany.get(charge.empresa_id)?.nome || 'empresa'} em ${dateBR(charge.data_cobranca)} será retirada do histórico. Os abastecimentos, saldos e créditos serão recalculados. Valores já pagos nesses abastecimentos viram crédito da empresa.`,
+      confirmLabel: 'Excluir cobrança', variant: 'delete',
+      onConfirm: async () => {
+        const { data: exclusionId, error: exclusionError } = await supabase.rpc('gmg_excluir_abastecimento_v1', {
+          p_chave: key, p_cobranca_id: charge.id, p_item_index: null,
+        });
+        if (exclusionError) throw new Error(exclusionError.message);
+        if (typeof exclusionId !== 'string') throw new Error('O banco não confirmou a exclusão. Atualize a lista antes de tentar novamente.');
+        try { await refreshCharges(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Atualize a lista para ver a exclusão.'); }
+        setUndoToast({ id: Date.now(), message: 'Cobrança excluída e saldos recalculados.', onUndo: async () => {
+          const { error: undoError } = await supabase.rpc('gmg_desfazer_exclusao_abastecimento_v1', { p_exclusao_id: exclusionId });
+          if (undoError) throw new Error(undoError.message);
+          await refreshCharges();
+        } });
+      },
+    });
+  };
+  const executePendingConfirmation = async () => {
+    if (!pendingConfirmation || confirmExecuting) return;
+    setConfirmExecuting(true);
+    try { await pendingConfirmation.onConfirm(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível excluir a cobrança.'); }
+    finally { setPendingConfirmation(null); setConfirmExecuting(false); }
+  };
 
   useEffect(() => {
     let active = true;
     Promise.all([
       fetchAllRowsReadOnly<EmpresaRow>('empresas', 'id,nome,posto,apelidos,credito,debito'),
-      fetchAllRowsReadOnly<CobrancaRow>('cobrancas', 'id,empresa_id,data_cobranca,litros_s10,litros_s500,litros_arla,valor_total,valor_liquido,status,created_at'),
+      fetchAllRowsReadOnly<CobrancaRow>('cobrancas', 'id,empresa_id,data_cobranca,litros_s10,litros_s500,litros_arla,valor_total,valor_liquido,status,created_at,excluida'),
     ]).then(([firmRows, chargeRows]) => { if (active) { setCompanies(firmRows); setCharges(chargeRows); } })
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'Não foi possível carregar o histórico.'); })
       .finally(() => { if (active) setLoading(false); });
@@ -84,8 +123,8 @@ export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
   }, [analysisOpen, analysisCharges]);
   const visibleCompanies = useMemo(() => companies.filter((company) => ['ambos', 'ambas', selectedPosto.toLocaleLowerCase('pt-BR')].includes((company.posto || 'Tupaciguara').trim().toLocaleLowerCase('pt-BR'))), [companies, selectedPosto]);
   const byCompany = useMemo(() => new Map(visibleCompanies.map((company) => [company.id, company])), [visibleCompanies]);
-  const visibleCharges = useMemo(() => charges.filter((charge) => byCompany.has(charge.empresa_id)).sort((a, b) => b.data_cobranca.localeCompare(a.data_cobranca) || (b.created_at || '').localeCompare(a.created_at || '')), [charges, byCompany]);
-  const visibleAnalysisCharges = useMemo(() => (analysisCharges || []).filter((charge) => byCompany.has(charge.empresa_id)).sort((a, b) => b.data_cobranca.localeCompare(a.data_cobranca) || (b.created_at || '').localeCompare(a.created_at || '')), [analysisCharges, byCompany]);
+  const visibleCharges = useMemo(() => charges.filter((charge) => !charge.excluida && byCompany.has(charge.empresa_id)).sort((a, b) => b.data_cobranca.localeCompare(a.data_cobranca) || (b.created_at || '').localeCompare(a.created_at || '')), [charges, byCompany]);
+  const visibleAnalysisCharges = useMemo(() => (analysisCharges || []).filter((charge) => !charge.excluida && byCompany.has(charge.empresa_id)).sort((a, b) => b.data_cobranca.localeCompare(a.data_cobranca) || (b.created_at || '').localeCompare(a.created_at || '')), [analysisCharges, byCompany]);
   const filtered = visibleCharges.filter((charge) => {
     const values = totals(charge);
     const liters = values.S10 + values.S500 + values.ARLA;
@@ -128,7 +167,7 @@ export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
     for (const row of groups.values()) {
       if (!row.company) continue;
       const companyCharges = visibleAnalysisCharges.filter((charge) => charge.empresa_id === row.company?.id);
-      const saved = new Set(companyCharges.flatMap((charge) => Array.isArray(charge.itens_json) ? charge.itens_json.map(signature) : []));
+      const saved = new Set(companyCharges.flatMap((charge) => Array.isArray(charge.itens_json) ? charge.itens_json.filter((item) => !item.excluido).map(signature) : []));
       if (row.items.every((item) => saved.has(signature(item)))) row.status = 'Já cobrado';
       else if (companyCharges.some((charge) => charge.data_cobranca === row.date)) row.status = 'Conferir';
     }
@@ -149,7 +188,7 @@ export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
     const rows = analysisRows.map((row) => ({ 'Empresa no Excel': safeCell(row.sourceNames.join(', ')), 'Empresa no sistema': safeCell(row.company?.nome || 'Sem vínculo'), 'Status sugerido': row.status === 'Cobrar' ? 'COBRAR (Abasteceu no dia)' : row.status, 'Saldo devedor': Number(row.company?.debito || 0), Crédito: Number(row.company?.credito || 0), 'Última cobrança': row.latest ? dateBR(row.latest) : '', 'Data do abastecimento': dateBR(row.date), 'Litros no arquivo': row.liters, Abastecimentos: row.fuelings }));
     exportStyledBook(`analise-cobrancas-${selectedPosto.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`, [{ title: 'Análise de Cobranças', rows, widths: [34, 28, 30, 18, 18, 19, 24, 19, 16] }]);
   };
-  const selectedItems = Array.isArray(openCharge?.itens_json) ? openCharge.itens_json : [];
+  const selectedItems = Array.isArray(openCharge?.itens_json) ? openCharge.itens_json.filter((item) => !item.excluido) : [];
   const selectedCompany = openCharge ? byCompany.get(openCharge.empresa_id) : null;
   const statusOptions: CustomSelectOption<StatusFilter>[] = [{ value: 'todos', label: 'Todos os status' }, { value: 'Pendente', label: 'Pendente' }, { value: 'Pago', label: 'Pago' }];
   const fuelOptions: CustomSelectOption<FuelFilter>[] = [{ value: 'todos', label: 'Todos os combustíveis' }, { value: 'S10', label: 'S10' }, { value: 'S500', label: 'S500' }, { value: 'ARLA', label: 'Arla' }];
@@ -157,12 +196,16 @@ export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
   if (loading) return <LoadingSkeleton kind="table" label="Carregando histórico de cobranças" />;
 
   return <div className="mx-auto max-w-7xl space-y-5">
+    <ConfirmActionModal confirmation={pendingConfirmation} loading={confirmExecuting}
+      onCancel={() => { if (!confirmExecuting) setPendingConfirmation(null); }} onExecute={executePendingConfirmation} />
+    <TimedUndoToast notification={undoToast} onClose={() => setUndoToast(null)}
+      onUndoSuccess={(message) => setUndoToast({ id: Date.now(), message })} />
     {!analysisOpen ? <>
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-extrabold text-slate-900">Histórico de Cobranças</h1><p className="text-sm text-slate-500">{visibleCharges.length} cobranças registradas · {selectedPosto}</p></div><button onClick={() => setAnalysisOpen(true)} className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white cursor-pointer"><FileSpreadsheet className="mr-2 inline w-4 h-4" />Análise Inteligente de Planilha</button></div>
       {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {detailLoading && <p role="status" className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-700">Abrindo planilha da cobrança...</p>}
       <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 xl:grid-cols-6"><label className="relative xl:col-span-2"><Search className="absolute left-3 top-3 w-4 h-4 text-slate-400" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar empresa" className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-sm" /></label><input type="date" aria-label="Data inicial" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="rounded-xl border border-slate-200 px-2 text-sm" /><input type="date" aria-label="Data final" value={toDate} onChange={(event) => setToDate(event.target.value)} className="rounded-xl border border-slate-200 px-2 text-sm" /><CustomSelect value={status} onChange={setStatus} options={statusOptions} /><CustomSelect value={fuel} onChange={setFuel} options={fuelOptions} /><input inputMode="decimal" value={minLiters} onChange={(event) => setMinLiters(event.target.value)} placeholder="Litros mínimos" className="rounded-xl border border-slate-200 px-3 py-2 text-sm" /><input inputMode="decimal" value={maxLiters} onChange={(event) => setMaxLiters(event.target.value)} placeholder="Litros máximos" className="rounded-xl border border-slate-200 px-3 py-2 text-sm" /><input inputMode="decimal" value={minValue} onChange={(event) => setMinValue(event.target.value)} placeholder="Valor mínimo R$" className="rounded-xl border border-slate-200 px-3 py-2 text-sm" /><input inputMode="decimal" value={maxValue} onChange={(event) => setMaxValue(event.target.value)} placeholder="Valor máximo R$" className="rounded-xl border border-slate-200 px-3 py-2 text-sm" /></div>
-      <div id="historico-lista" className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[920px] text-left text-sm"><thead className="bg-slate-900 text-white"><tr>{['Data', 'Empresa', 'Consumo', 'Valor bruto', 'Valor a cobrar', 'Status', 'Ações'].map((label) => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead><tbody>{pageCharges.map((charge) => { const t = totals(charge); return <tr key={charge.id} className="border-b border-slate-100"><td className="px-4 py-3">{dateBR(charge.data_cobranca)}</td><td className="px-4 py-3 font-bold">{byCompany.get(charge.empresa_id)?.nome || 'Empresa'}</td><td className="px-4 py-3 text-xs">{Object.entries(t).filter(([, liters]) => liters > 0).map(([kind, liters]) => `${kind}: ${volume(liters)} L`).join(' · ') || '—'}</td><td className="px-4 py-3">{money(Number(charge.valor_total || 0))}</td><td className="px-4 py-3 font-bold">{money(Number(charge.valor_liquido ?? charge.valor_total ?? 0))}</td><td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${charge.status === 'Pago' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{charge.status}</span></td><td className="px-4 py-3"><div className="flex gap-2"><button onClick={() => void openDetails(charge.id)} title="Abrir planilha da cobrança" className="rounded-lg p-2 text-blue-700 hover:bg-blue-50 cursor-pointer"><FileSpreadsheet size={18} /></button><button disabled title="Exclusão aguarda operação segura de reversão de saldos e créditos" className="rounded-lg p-2 text-slate-300 cursor-not-allowed"><Trash2 size={18} /></button></div></td></tr>; })}</tbody></table>{!loading && !filtered.length && <p className="p-8 text-center text-sm text-slate-500">Nenhuma cobrança encontrada.</p>}{loading && <p className="p-8 text-center text-sm text-slate-500">Carregando cobranças...</p>}</div>
+      <div id="historico-lista" className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[920px] text-left text-sm"><thead className="bg-slate-900 text-white"><tr>{['Data', 'Empresa', 'Consumo', 'Valor bruto', 'Valor a cobrar', 'Status', 'Ações'].map((label) => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead><tbody>{pageCharges.map((charge) => { const t = totals(charge); return <tr key={charge.id} className="border-b border-slate-100"><td className="px-4 py-3">{dateBR(charge.data_cobranca)}</td><td className="px-4 py-3 font-bold">{byCompany.get(charge.empresa_id)?.nome || 'Empresa'}</td><td className="px-4 py-3 text-xs">{Object.entries(t).filter(([, liters]) => liters > 0).map(([kind, liters]) => `${kind}: ${volume(liters)} L`).join(' · ') || '—'}</td><td className="px-4 py-3">{money(Number(charge.valor_total || 0))}</td><td className="px-4 py-3 font-bold">{money(Number(charge.valor_liquido ?? charge.valor_total ?? 0))}</td><td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${charge.status === 'Pago' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{charge.status}</span></td><td className="px-4 py-3"><div className="flex gap-2"><button onClick={() => void openDetails(charge.id)} title="Abrir planilha da cobrança" className="rounded-lg p-2 text-blue-700 hover:bg-blue-50 cursor-pointer"><FileSpreadsheet size={18} /></button><button onClick={() => requestDeleteCharge(charge)} title="Excluir cobrança e recalcular saldos" aria-label={`Excluir cobrança de ${byCompany.get(charge.empresa_id)?.nome || 'empresa'}`} className="rounded-lg p-2 text-red-600 hover:bg-red-50 cursor-pointer"><Trash2 size={18} /></button></div></td></tr>; })}</tbody></table>{!loading && !filtered.length && <p className="p-8 text-center text-sm text-slate-500">Nenhuma cobrança encontrada.</p>}{loading && <p className="p-8 text-center text-sm text-slate-500">Carregando cobranças...</p>}</div>
       <Pagination page={safePage} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={(next) => { setPage(next); document.getElementById("historico-lista")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} label="cobranças" />
     </> : <>
       <div className="flex flex-wrap items-center gap-3"><button onClick={() => setAnalysisOpen(false)} className="rounded-xl border border-slate-200 p-2 cursor-pointer"><ArrowLeft size={18} /></button><div><h1 className="text-2xl font-extrabold">Análise Inteligente de Cobranças</h1><p className="text-sm text-slate-500">Cruze os abastecimentos do arquivo com empresas e cobranças registradas.</p></div></div>

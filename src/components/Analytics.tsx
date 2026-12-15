@@ -36,7 +36,7 @@ export function Analytics({ selectedPosto }: { selectedPosto: PostoName }) {
     setLoading(true); setError('');
     Promise.all([
       fetchAllRowsReadOnly<EmpresaRow>('empresas', 'id,nome,posto,debito,credito,credito_litros_s10,credito_litros_s500,credito_litros_arla,data_ultima_cobranca'),
-      fetchAllRowsReadOnly<CobrancaRow>('cobrancas', 'id,empresa_id,data_cobranca,litros_s10,litros_s500,litros_arla,valor_total,valor_liquido,status,created_at'),
+      fetchAllRowsReadOnly<CobrancaRow>('cobrancas', 'id,empresa_id,data_cobranca,litros_s10,litros_s500,litros_arla,valor_total,valor_liquido,status,created_at,excluida'),
       fetchAllRowsReadOnly<PagamentoRow>('pagamentos', 'id,empresa_id,valor,data_pagamento,created_at,metodo_pagamento'),
       fetchAllRowsReadOnly<CashRow>('caixa_movimentacoes', 'id,tipo,categoria,valor,observacao,data_movimento,created_at', (query) => query.gte('created_at', CASH_START_AT)),
     ]).then(([firms, bills, paid, movements]) => { if (active) { setCompanies(firms); setCharges(bills); setPayments(paid); setCash(movements); } })
@@ -47,7 +47,7 @@ export function Analytics({ selectedPosto }: { selectedPosto: PostoName }) {
 
   const visibleCompanies = useMemo(() => companies.filter((company) => companyPosto(company, selectedPosto)), [companies, selectedPosto]);
   const byId = useMemo(() => new Map(visibleCompanies.map((company) => [company.id, company])), [visibleCompanies]);
-  const visibleCharges = useMemo(() => charges.filter((charge) => byId.has(charge.empresa_id)), [charges, byId]);
+  const visibleCharges = useMemo(() => charges.filter((charge) => !charge.excluida && byId.has(charge.empresa_id)), [charges, byId]);
   const visiblePayments = useMemo(() => payments.filter((payment) => byId.has(payment.empresa_id)), [payments, byId]);
   const debtors = useMemo(() => [...visibleCompanies].filter((company) => number(company.debito) > 0).sort((a, b) => number(b.debito) - number(a.debito)), [visibleCompanies]);
   const debt = visibleCompanies.reduce((sum, company) => sum + number(company.debito), 0);

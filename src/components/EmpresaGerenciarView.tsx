@@ -208,6 +208,7 @@ function unpackCobrancasToIndividualItems(
   const result: IndividualFuelingItem[] = [];
 
   for (const cob of cobrancas) {
+    if (cob.excluida) continue;
     const cobValorLiquido = Number(cob.valor_liquido ?? cob.valor_total ?? 0);
     const cobValorPago = Number(cob.valor_pago ?? 0);
     const cobIsPago =
@@ -251,6 +252,7 @@ function unpackCobrancasToIndividualItems(
       let remainingPaidToDistribute = cobValorPago;
 
       items.forEach((it, idx) => {
+        if (it.excluido) return;
         const placa = String(it.placa || 'SEM PLACA')
           .trim()
           .toUpperCase();
@@ -475,7 +477,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
       const [cobRows, pagRows] = await Promise.all([
         fetchAllRowsReadOnly<CobrancaRow>(
           'cobrancas',
-          'id,empresa_id,veiculo_id,data_cobranca,litros_s10,litros_s500,litros_arla,preco_s10,preco_s500,preco_arla,valor_total,valor_liquido,valor_pago,status,data_pagamento,url_comprovante,created_at,itens_json,credito_reais_usado,credito_placa_usado,litros_s10_credito_usado,litros_s500_credito_usado,litros_arla_credito_usado',
+          'id,empresa_id,veiculo_id,data_cobranca,litros_s10,litros_s500,litros_arla,preco_s10,preco_s500,preco_arla,valor_total,valor_liquido,valor_pago,status,data_pagamento,url_comprovante,created_at,itens_json,credito_reais_usado,credito_placa_usado,litros_s10_credito_usado,litros_s500_credito_usado,litros_arla_credito_usado,excluida',
           (q) =>
             q
               .eq('empresa_id', empresa.id)
@@ -870,8 +872,38 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
     });
   };
 
-  const handleRequestDeleteIndividualItem = (_item: IndividualFuelingItem) => {
-    setEditCobError('A exclusão de abastecimentos está suspensa até existir uma operação atômica de ajuste e reversão.');
+  const handleRequestDeleteIndividualItem = (item: IndividualFuelingItem) => {
+    if (item.itemIndex < 0) {
+      setHistoryError('Esta cobrança antiga não tem detalhes suficientes para excluir um abastecimento individual.');
+      return;
+    }
+    const key = crypto.randomUUID();
+    onRequestConfirmation({
+      title: `Excluir abastecimento da placa ${item.placa}?`,
+      description: `${formatLitros(item.litros)} L de ${item.combustivel}, em ${item.dataHoraDisplay}. O débito e os créditos usados serão recalculados. Se já houve pagamento, o valor pago neste abastecimento virará crédito da empresa.`,
+      confirmLabel: 'Excluir abastecimento', variant: 'delete',
+      onConfirm: async () => {
+        const { data: exclusionId, error } = await supabase.rpc('gmg_excluir_abastecimento_v1', {
+          p_chave: key, p_cobranca_id: item.cobrancaId, p_item_index: item.itemIndex,
+        });
+        if (error) throw new Error(error.message);
+        if (typeof exclusionId !== 'string') throw new Error('O banco não confirmou a exclusão. Atualize os dados antes de tentar novamente.');
+        await loadEmpresaHistory();
+        const { data: company } = await supabase.from('empresas').select('*').eq('id', empresa.id).single();
+        if (company) onEmpresaUpdated(company as EmpresaRow);
+        const { data: vehicles } = await supabase.from('veiculos').select('*').eq('empresa_id', empresa.id);
+        (vehicles || []).forEach((vehicle) => onVeiculoUpdated(vehicle as VeiculoRow));
+        onTriggerUndoNotification('Abastecimento excluído e saldos recalculados.', async () => {
+          const { error: undoError } = await supabase.rpc('gmg_desfazer_exclusao_abastecimento_v1', { p_exclusao_id: exclusionId });
+          if (undoError) throw new Error(undoError.message);
+          await loadEmpresaHistory();
+          const { data: restoredCompany } = await supabase.from('empresas').select('*').eq('id', empresa.id).single();
+          if (restoredCompany) onEmpresaUpdated(restoredCompany as EmpresaRow);
+          const { data: restoredVehicles } = await supabase.from('veiculos').select('*').eq('empresa_id', empresa.id);
+          (restoredVehicles || []).forEach((vehicle) => onVeiculoUpdated(vehicle as VeiculoRow));
+        });
+      },
+    });
   };
 
   /* ==========================================================================
@@ -1761,6 +1793,11 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                           ) : (
                             <span className="text-xs text-slate-400" title="Ajuste de preço aguarda validação da operação atômica">Ajustes suspensos</span>
                           )}
+                          {item.itemIndex >= 0 && <button type="button" onClick={() => handleRequestDeleteIndividualItem(item)}
+                            title="Excluir abastecimento e recalcular saldos" aria-label={`Excluir abastecimento da placa ${item.placa}`}
+                            className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>}
                         </div>
                       </td>
                     </tr>

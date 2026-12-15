@@ -78,7 +78,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ selectedPosto }) =
         ),
         fetchAllRowsReadOnly<CobrancaSummaryRow>(
           'cobrancas',
-          'id,empresa_id,data_cobranca,valor_total,valor_liquido,status'
+          'id,empresa_id,data_cobranca,valor_total,valor_liquido,status,excluida'
         ),
         fetchAllRowsReadOnly<PagamentoSummaryRow>(
           'pagamentos',
@@ -87,7 +87,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ selectedPosto }) =
       ]);
 
       setEmpresas(empresasData);
-      setCobrancas(cobrancasData);
+      setCobrancas(cobrancasData.filter((row) => !row.excluida));
       setPagamentos(pagamentosData);
     } catch (err: any) {
       setError(err?.message || 'Erro ao carregar dados do Supabase em modo leitura.');
