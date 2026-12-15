@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import LoadingSkeleton from './LoadingSkeleton';
 import Pagination from './Pagination';
-import * as XLSX from 'xlsx';
+import { exportStyledBook } from '../lib/styledSpreadsheet';
 import { ArrowDownCircle, ArrowUpCircle, Download, Eye, Paperclip, Plus, Wallet, X } from 'lucide-react';
 import { fetchAllRowsReadOnly, supabase } from '../lib/supabase';
 import type { EmpresaRow, PagamentoRow } from '../types/database';
@@ -116,8 +116,7 @@ export const LivroCaixa: React.FC = () => {
   };
   const exportExcel = () => {
     const rows = filtered.map((row) => ({ Data: dateLabel(row.data), Tipo: row.tipo, Origem: row.origem, Descrição: safeText(row.descricao), 'Quem retirou': safeText(row.retiradoPor), Entrada: row.tipo === 'ENTRADA' ? row.valor : 0, Saída: row.tipo === 'SAIDA' ? row.valor : 0, Anexo: safeText(row.anexo || '') }));
-    const sheet = XLSX.utils.json_to_sheet(rows); sheet['!cols'] = [14, 13, 24, 55, 24, 16, 16, 48].map((wch) => ({ wch }));
-    const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, 'Livro de Caixa'); XLSX.writeFile(workbook, `livro-caixa-${localToday()}.xlsx`);
+    exportStyledBook(`livro-caixa-${localToday()}.xlsx`, [{ title: 'Livro de Caixa', rows, widths: [14, 13, 24, 55, 24, 16, 16, 48] }]);
   };
 
   if (loading) return <LoadingSkeleton kind="cards" label="Carregando livro de caixa" />;

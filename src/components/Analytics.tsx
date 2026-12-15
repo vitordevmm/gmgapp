@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { exportStyledBook } from '../lib/styledSpreadsheet';
 import { ArrowDownRight, ArrowUpRight, Building2, Download, RefreshCw, Wallet } from 'lucide-react';
 import { fetchAllRowsReadOnly } from '../lib/supabase';
 import type { CobrancaRow, EmpresaRow, PagamentoRow, PostoName } from '../types/database';
@@ -17,15 +17,7 @@ const safeCell = (value: string) => /^[\s]*[=+@\-]/.test(value) ? `'${value}` : 
 const companyPosto = (company: EmpresaRow, posto: PostoName) => ['ambos', 'ambas', posto.toLocaleLowerCase('pt-BR')].includes((company.posto || 'Tupaciguara').trim().toLocaleLowerCase('pt-BR'));
 const totalLiters = (charge: CobrancaRow) => number(charge.litros_s10) + number(charge.litros_s500) + number(charge.litros_arla);
 
-function exportBook(name: string, sheets: { title: string; rows: Record<string, string | number>[]; widths: number[] }[]) {
-  const book = XLSX.utils.book_new();
-  for (const { title, rows, widths } of sheets) {
-    const sheet = XLSX.utils.json_to_sheet(rows);
-    sheet['!cols'] = widths.map((wch) => ({ wch }));
-    XLSX.utils.book_append_sheet(book, sheet, title);
-  }
-  XLSX.writeFile(book, name);
-}
+const exportBook = exportStyledBook;
 
 export function Analytics({ selectedPosto }: { selectedPosto: PostoName }) {
   const [companies, setCompanies] = useState<EmpresaRow[]>([]);

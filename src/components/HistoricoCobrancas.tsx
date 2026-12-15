@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import LoadingSkeleton from './LoadingSkeleton';
-import * as XLSX from 'xlsx';
+import { exportStyledBook } from '../lib/styledSpreadsheet';
 import { ArrowLeft, Download, FileSpreadsheet, Search, Trash2, Upload } from 'lucide-react';
 import { fetchAllRowsReadOnly, supabase } from '../lib/supabase';
 import { findIpirangaCompanies, parseIpirangaFile, type ImportedFueling } from '../lib/ipirangaImport';
@@ -147,8 +147,7 @@ export const HistoricoCobrancas: React.FC<Props> = ({ selectedPosto }) => {
   };
   const exportAnalysis = () => {
     const rows = analysisRows.map((row) => ({ 'Empresa no Excel': safeCell(row.sourceNames.join(', ')), 'Empresa no sistema': safeCell(row.company?.nome || 'Sem vínculo'), 'Status sugerido': row.status === 'Cobrar' ? 'COBRAR (Abasteceu no dia)' : row.status, 'Saldo devedor': Number(row.company?.debito || 0), Crédito: Number(row.company?.credito || 0), 'Última cobrança': row.latest ? dateBR(row.latest) : '', 'Data do abastecimento': dateBR(row.date), 'Litros no arquivo': row.liters, Abastecimentos: row.fuelings }));
-    const sheet = XLSX.utils.json_to_sheet(rows); sheet['!cols'] = [34, 28, 30, 18, 18, 19, 24, 19, 16].map((wch) => ({ wch }));
-    const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, 'Análise de Cobranças'); XLSX.writeFile(book, `analise-cobrancas-${selectedPosto.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    exportStyledBook(`analise-cobrancas-${selectedPosto.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`, [{ title: 'Análise de Cobranças', rows, widths: [34, 28, 30, 18, 18, 19, 24, 19, 16] }]);
   };
   const selectedItems = Array.isArray(openCharge?.itens_json) ? openCharge.itens_json : [];
   const selectedCompany = openCharge ? byCompany.get(openCharge.empresa_id) : null;

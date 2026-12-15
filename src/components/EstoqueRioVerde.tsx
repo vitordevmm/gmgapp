@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { exportStyledBook } from '../lib/styledSpreadsheet';
 import { Download, FileText, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { fetchAllRowsReadOnly, supabase } from '../lib/supabase';
 import LoadingSkeleton from './LoadingSkeleton';
@@ -153,7 +153,6 @@ export function EstoqueRioVerde() {
       const filter = writeEnabled ? (q: any) => q.is('deleted_at', null) : undefined;
       const [entries, exits] = await Promise.all([fetchAllRowsReadOnly<Row>('estoque_entradas', '*', filter), fetchAllRowsReadOnly<Row>('estoque_saidas', '*', filter)]);
       const sheetRows = (items: Row[], kind: Kind) => items.sort((a, b) => (dateOf(a, kind) || '').localeCompare(dateOf(b, kind) || '')).map(r => ({ Data: dateLabel(dateOf(r, kind)), Empresa: safeCell(companyNames.get(r.empresa_id || '') || ''), 'Nota fiscal': safeCell(r.nota_fiscal), Combustível: r.tipo_combustivel, 'Volume (L)': Number(r.quantidade), 'Preço/L (R$)': r.valor_litro == null ? '' : Number(r.valor_litro), 'Valor total (R$)': r.valor_litro == null ? '' : Number(r.quantidade) * Number(r.valor_litro), Observação: safeCell(r.observacao), Anexo: safeCell(r.anexo_path) }));
-      const book = XLSX.utils.book_new();
       const summary = (['S10','S500','ARLA'] as Fuel[]).map(f => {
         const en = entries.filter(r => fuelKey(r.tipo_combustivel) === f), out = exits.filter(r => fuelKey(r.tipo_combustivel) === f);
         const entrada = en.reduce((s,r) => s + Number(r.quantidade), 0), saida = out.reduce((s,r) => s + Number(r.quantidade), 0);
@@ -163,8 +162,11 @@ export function EstoqueRioVerde() {
           'Lançamentos sem preço': [...en, ...out].filter(r => r.valor_litro == null).length };
       });
       summary.push({ Combustível: 'TOTAL' as Fuel, 'Entradas (L)': summary.reduce((s,r) => s + r['Entradas (L)'], 0), 'Saídas (L)': summary.reduce((s,r) => s + r['Saídas (L)'], 0), 'Saldo (L)': summary.reduce((s,r) => s + r['Saldo (L)'], 0), 'Valor entradas com preço (R$)': summary.reduce((s,r) => s + r['Valor entradas com preço (R$)'], 0), 'Valor saídas com preço (R$)': summary.reduce((s,r) => s + r['Valor saídas com preço (R$)'], 0), 'Lançamentos sem preço': summary.reduce((s,r) => s + r['Lançamentos sem preço'], 0) });
-      for (const [name, data] of [['Resumo', summary], ['Entradas', sheetRows(entries, 'entrada')], ['Saídas', sheetRows(exits, 'saida')]] as const) { const sheet = XLSX.utils.json_to_sheet(data); sheet['!cols'] = Object.keys(data[0] || {}).map(key => ({ wch: Math.min(44, Math.max(15, key.length + 5)) })); XLSX.utils.book_append_sheet(book, sheet, name); }
-      XLSX.writeFile(book, `Estoque_Rio_Verde_${today()}.xlsx`);
+      exportStyledBook(`Estoque_Rio_Verde_${today()}.xlsx`, [
+        { title: 'Resumo', rows: summary },
+        { title: 'Entradas', rows: sheetRows(entries, 'entrada') },
+        { title: 'Saídas', rows: sheetRows(exits, 'saida') },
+      ]);
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha na exportação.'); }
     finally { setBusy(false); }
   };
