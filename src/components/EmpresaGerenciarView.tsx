@@ -894,7 +894,7 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
 
     const valorTexto = editPagValor.trim();
     const novoValor = Number(valorTexto.includes(',') ? valorTexto.replace(/\./g, '').replace(',', '.') : valorTexto);
-    if (!Number.isFinite(novoValor) || novoValor <= 0 || novoValor > 100000000 || Math.round(novoValor * 100) !== novoValor * 100) {
+    if (!Number.isFinite(novoValor) || novoValor <= 0 || novoValor > 100000000 || Math.abs(Math.round(novoValor * 100) - novoValor * 100) > 0.000001) {
       setEditPagError('Informe um valor pago válido.');
       return;
     }
@@ -1941,9 +1941,8 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleOpenEditPagamento(pag)}
-                          disabled
-                          title="Edição de valor temporariamente suspensa para correção do cálculo"
-                          className="p-1.5 rounded-lg bg-slate-100 text-slate-400 cursor-not-allowed"
+                          title="Editar pagamento"
+                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-amber-50 text-slate-600 hover:text-amber-700 transition cursor-pointer"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
