@@ -435,6 +435,10 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
   const [editPagObs, setEditPagObs] = useState<string>('');
   const [editPagError, setEditPagError] = useState<string | null>(null);
   const editPaymentAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [vehicleBalanceEdit, setVehicleBalanceEdit] = useState<{ vehicle: VeiculoRow; kind: 'debito' | 'credito' } | null>(null);
+  const [vehicleBalanceInput, setVehicleBalanceInput] = useState('');
+  const [vehicleBalanceError, setVehicleBalanceError] = useState('');
+  const vehicleBalanceAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
   // Pop-up: Relatório / Ver Planilha (Estilo Fiel à img 03: separado por Placa com Subtotais + Imprimir/PDF)
   const [reportModal, setReportModal] = useState<{
@@ -1138,6 +1142,69 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
   const veiculosOrdenados = [...veiculosEmpresa].sort((a, b) => a.placa.localeCompare(b.placa, 'pt-BR', { numeric: true }));
   const debitoTotalVeiculos = veiculosOrdenados.reduce((total, vehicle) => total + Math.round(Number(vehicle.debito || 0) * 100), 0) / 100;
   const creditoTotalVeiculos = veiculosOrdenados.reduce((total, vehicle) => total + Math.round(Number(vehicle.credito || 0) * 100), 0) / 100;
+
+  const refreshVehicleBalance = async (vehicleId: string) => {
+    const [company, vehicle] = await Promise.all([
+      supabase.from('empresas').select('*').eq('id', empresa.id).single(),
+      supabase.from('veiculos').select('*').eq('id', vehicleId).single(),
+    ]);
+    if (company.error || vehicle.error || !company.data || !vehicle.data) {
+      throw new Error('Saldo salvo. Atualize a página para conferir os valores.');
+    }
+    onEmpresaUpdated(company.data as EmpresaRow);
+    onVeiculoUpdated(vehicle.data as VeiculoRow);
+  };
+
+  const openVehicleBalanceEdit = (vehicle: VeiculoRow, kind: 'debito' | 'credito') => {
+    vehicleBalanceAttempt.current = null;
+    setVehicleBalanceError('');
+    setVehicleBalanceInput(Number(vehicle[kind] || 0).toFixed(2).replace('.', ','));
+    setVehicleBalanceEdit({ vehicle, kind });
+  };
+
+  const requestVehicleBalanceEdit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!vehicleBalanceEdit) return;
+    const raw = vehicleBalanceInput.trim();
+    const parsed = Number(raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100000000 || Math.abs(Math.round(parsed * 100) - parsed * 100) > 0.000001) {
+      setVehicleBalanceError('Informe um valor válido, maior ou igual a zero, com até duas casas decimais.');
+      return;
+    }
+    const { vehicle, kind } = vehicleBalanceEdit;
+    const previous = Number(vehicle[kind] || 0);
+    if (parsed === previous) {
+      setVehicleBalanceError('Informe um valor diferente do atual.');
+      return;
+    }
+    const fingerprint = JSON.stringify([empresa.id, vehicle.id, kind, previous, parsed]);
+    if (!vehicleBalanceAttempt.current || vehicleBalanceAttempt.current.fingerprint !== fingerprint) {
+      vehicleBalanceAttempt.current = { fingerprint, key: crypto.randomUUID() };
+    }
+    const key = vehicleBalanceAttempt.current.key;
+    const label = kind === 'debito' ? 'débito' : 'crédito';
+    onRequestConfirmation({
+      title: `Ajustar ${label} da placa ${vehicle.placa}?`,
+      description: `O ${label} da placa mudará de ${formatBRL(previous)} para ${formatBRL(parsed)}.${kind === 'debito' ? ' A diferença também altera o débito geral da empresa.' : ' O crédito próprio da empresa permanece igual.'}`,
+      confirmLabel: 'Confirmar ajuste', variant: 'edit',
+      onConfirm: async () => {
+        const { data: adjustmentId, error } = await supabase.rpc('gmg_ajustar_saldo_veiculo_v1', {
+          p_chave: key, p_empresa_id: empresa.id, p_veiculo_id: vehicle.id,
+          p_tipo: kind, p_valor_esperado: previous, p_novo_valor: parsed,
+        });
+        if (error) { setVehicleBalanceError(error.message); throw new Error(error.message); }
+        if (typeof adjustmentId !== 'string' || !adjustmentId) throw new Error('O banco não confirmou o ajuste. Atualize a página antes de tentar novamente.');
+        vehicleBalanceAttempt.current = null;
+        setVehicleBalanceEdit(null);
+        try { await refreshVehicleBalance(vehicle.id); } catch { /* O ajuste foi confirmado; o usuário pode atualizar a página. */ }
+        onTriggerUndoNotification(`${label === 'débito' ? 'Débito' : 'Crédito'} da placa ${vehicle.placa} ajustado.`, async () => {
+          const { error: undoError } = await supabase.rpc('gmg_desfazer_ajuste_saldo_veiculo_v1', { p_ajuste_id: adjustmentId });
+          if (undoError) throw new Error(undoError.message);
+          await refreshVehicleBalance(vehicle.id);
+        });
+      },
+    });
+  };
 
   if (loadingHistory) return <LoadingSkeleton kind="detail" label="Carregando dados da empresa" />;
 
@@ -1962,9 +2029,27 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
           <div className="flex items-center gap-2.5"><Truck className="h-5 w-5 text-blue-600" /><div><h3 className="font-extrabold text-slate-900">Veículos da empresa</h3><p className="text-xs text-slate-500">{veiculosOrdenados.length} placa(s) cadastrada(s)</p></div></div>
           <div className="flex flex-wrap gap-2 text-xs font-bold"><span className="rounded-lg bg-red-50 px-3 py-2 text-red-700">Débitos das placas: {formatBRL(debitoTotalVeiculos)}</span><span className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-700">Créditos das placas: {formatBRL(creditoTotalVeiculos)}</span></div>
         </div>
-        {veiculosOrdenados.length ? <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm"><thead className="bg-slate-100 text-xs uppercase text-slate-600"><tr><th className="px-5 py-3 text-left">Placa</th><th className="px-5 py-3 text-left">Modelo</th><th className="px-5 py-3 text-right">Débito</th><th className="px-5 py-3 text-right">Crédito</th></tr></thead><tbody>{veiculosOrdenados.map((vehicle) => <tr key={vehicle.id} className="border-t border-slate-100"><td className="px-5 py-3 font-extrabold text-blue-700">{vehicle.placa}</td><td className="px-5 py-3 text-slate-600">{vehicle.modelo || 'Não informado'}</td><td className="px-5 py-3 text-right font-bold tabular-nums text-red-700">{formatBRL(Number(vehicle.debito || 0))}</td><td className="px-5 py-3 text-right font-bold tabular-nums text-emerald-700">{formatBRL(Number(vehicle.credito || 0))}</td></tr>)}</tbody></table></div> : <p className="px-5 py-8 text-center text-sm text-slate-500">Nenhum veículo cadastrado nesta empresa. As placas importadas em novas cobranças são cadastradas automaticamente.</p>}
+        {veiculosOrdenados.length ? <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm"><thead className="bg-slate-100 text-xs uppercase text-slate-600"><tr><th className="px-5 py-3 text-left">Placa</th><th className="px-5 py-3 text-left">Modelo</th><th className="px-5 py-3 text-right">Débito</th><th className="px-5 py-3 text-right">Crédito</th></tr></thead><tbody>{veiculosOrdenados.map((vehicle) => <tr key={vehicle.id} className="border-t border-slate-100"><td className="px-5 py-3 font-extrabold text-blue-700">{vehicle.placa}</td><td className="px-5 py-3 text-slate-600">{vehicle.modelo || 'Não informado'}</td><td className="px-5 py-3 text-right font-bold tabular-nums text-red-700"><div className="flex items-center justify-end gap-2"><span>{formatBRL(Number(vehicle.debito || 0))}</span><button type="button" onClick={() => openVehicleBalanceEdit(vehicle, 'debito')} title={`Editar débito da placa ${vehicle.placa}`} aria-label={`Editar débito da placa ${vehicle.placa}`} className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 cursor-pointer"><Pencil className="h-3.5 w-3.5" /></button></div></td><td className="px-5 py-3 text-right font-bold tabular-nums text-emerald-700"><div className="flex items-center justify-end gap-2"><span>{formatBRL(Number(vehicle.credito || 0))}</span><button type="button" onClick={() => openVehicleBalanceEdit(vehicle, 'credito')} title={`Editar crédito da placa ${vehicle.placa}`} aria-label={`Editar crédito da placa ${vehicle.placa}`} className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50 cursor-pointer"><Pencil className="h-3.5 w-3.5" /></button></div></td></tr>)}</tbody></table></div> : <p className="px-5 py-8 text-center text-sm text-slate-500">Nenhum veículo cadastrado nesta empresa. As placas importadas em novas cobranças são cadastradas automaticamente.</p>}
         <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">Os saldos das placas podem diferir do saldo geral da empresa quando há abastecimentos sem placa ou lançamentos antigos.</p>
       </section>
+
+      {vehicleBalanceEdit && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4">
+          <form onSubmit={requestVehicleBalanceEdit} className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between bg-slate-950 px-5 py-4 text-white">
+              <div><p className="text-[11px] font-bold uppercase tracking-wider text-blue-300">Placa {vehicleBalanceEdit.vehicle.placa}</p><h3 className="text-lg font-extrabold">Ajustar {vehicleBalanceEdit.kind === 'debito' ? 'débito' : 'crédito'}</h3></div>
+              <button type="button" onClick={() => setVehicleBalanceEdit(null)} aria-label="Fechar ajuste" className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 cursor-pointer"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="space-y-4 p-5">
+              <p className="text-sm text-slate-600">Valor atual: <strong>{formatBRL(Number(vehicleBalanceEdit.vehicle[vehicleBalanceEdit.kind] || 0))}</strong></p>
+              <div><label htmlFor="novo-saldo-veiculo" className="mb-1 block text-xs font-bold text-slate-700">Novo valor (R$)</label><input id="novo-saldo-veiculo" value={vehicleBalanceInput} onChange={(event) => setVehicleBalanceInput(event.target.value)} inputMode="decimal" autoFocus className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-bold outline-none focus:border-blue-500" /></div>
+              <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">{vehicleBalanceEdit.kind === 'debito' ? 'A diferença também altera o débito geral da empresa.' : 'O crédito próprio da empresa fica igual. O total exibido soma os créditos das placas.'}</p>
+              {vehicleBalanceError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{vehicleBalanceError}</p>}
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" onClick={() => setVehicleBalanceEdit(null)} className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold cursor-pointer">Cancelar</button><button type="submit" className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white cursor-pointer">Salvar ajuste</button></div>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* =====================================================================
           POP-UP 1: REGISTRAR PAGAMENTO (Abastecimentos Separados por Data e Placa)

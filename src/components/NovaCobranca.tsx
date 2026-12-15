@@ -259,6 +259,20 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
   const reportPrazo = reportTotalFor(prazoPriceInputs);
   const previousDebt = Math.max(0, Number(company?.debito || 0));
   const totalOutstanding = calculation ? Math.round((previousDebt + calculation.valorLiquido) * 100) / 100 : previousDebt;
+  const outstandingForPrices = (inputs: Record<FuelType, string>): number | null => {
+    if (!company || !sourceItems.length) return null;
+    const modePrices = fuels.reduce((result, fuel) => {
+      result[fuel] = numberFromInput(inputs[fuel]);
+      return result;
+    }, { S10: 0, S500: 0, ARLA: 0 } as FuelPrices);
+    if (sourceItems.some((item) => !Number.isFinite(modePrices[item.tipo_combustivel]) || modePrices[item.tipo_combustivel] <= 0)) return null;
+    try {
+      const result = calculateCobranca(sourceItems, modePrices, company, companyVehicles, creditMode);
+      return Math.round((previousDebt + result.valorLiquido) * 100) / 100;
+    } catch { return null; }
+  };
+  const totalVista = outstandingForPrices(vistaPriceInputs);
+  const totalPrazo = outstandingForPrices(prazoPriceInputs);
 
   const volumePrecisionInvalid = sourceItems.some((item) => Math.abs(item.litros * 100 - Math.round(item.litros * 100)) > 0.000001);
   const pricePrecisionInvalid = fuels.some((fuel) => prices[fuel] > 0 && Math.abs(prices[fuel] * 100 - Math.round(prices[fuel] * 100)) > 0.000001);
@@ -434,6 +448,10 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
               {previousDebt > 0 && <div className="flex justify-between border-t border-slate-200 pt-3 text-xs font-semibold text-red-700"><span>Débito anterior</span><strong>{money(previousDebt)}</strong></div>}
               <div className="flex justify-between text-xs font-semibold text-slate-700"><span>Esta cobrança após créditos</span><strong>{money(calculation.valorLiquido)}</strong></div>
               <div className={`rounded-xl border p-4 ${totalOutstanding > 0 ? 'bg-red-50 border-red-200 text-red-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}><div className="text-xs font-bold">{totalOutstanding > 0 ? 'Total em aberto · débito anterior + esta cobrança' : 'Sem valor a cobrar'}</div><div className="text-3xl font-extrabold tabular-nums mt-1">{money(totalOutstanding)}</div></div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-label="Totais por condição de pagamento">
+                {([['vista', 'Total à vista', totalVista], ['prazo', 'Total a prazo', totalPrazo]] as const).map(([mode, label, total]) => <div key={mode} className={`rounded-xl border p-3 ${priceMode === mode ? 'border-blue-300 bg-blue-50' : 'border-slate-200 bg-slate-50'}`}><div className="text-xs font-bold text-slate-600">{label}</div><div className={`mt-1 text-xl font-extrabold tabular-nums ${total !== null && total > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{total === null ? <span className="text-xs font-semibold text-slate-500">Informe os preços {mode === 'vista' ? 'à vista' : 'a prazo'}</span> : money(total)}</div></div>)}
+              </div>
+              <p className="text-[11px] text-slate-500">Ambos incluem o débito anterior e descontam os créditos selecionados. O total em destaque usa o preço {priceMode === 'vista' ? 'à vista' : 'a prazo'}.</p>
             </>}
           </div>
         </aside>
