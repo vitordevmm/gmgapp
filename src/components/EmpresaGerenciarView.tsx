@@ -2884,6 +2884,8 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
             somaCreditoPlacaUsado
           ).toFixed(2)
         );
+        // Concilia o bruto calculado pelos litros com o saldo financeiro registrado.
+        const somaAjustesRegistrados = Number((somaFinalRestanteAPagar + somaTotalCreditosUsados + somaPagamentosParciais - somaBrutaTotal).toFixed(2));
 
         return (
           <div className="gmg-printable-backdrop fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
@@ -2937,10 +2939,10 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
               <div className="gmg-printable-scroll-body p-6 overflow-y-auto space-y-6 bg-[#F8FAFC]">
                 {/* 1. Resumo Geral Consolidado + Conta que Foi Feita */}
                 <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
-                  <div className={`grid grid-cols-1 gap-4 ${somaTotalCreditosUsados + somaPagamentosParciais > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                        1. Valor Total Bruto (Sem Desconto)
+                        Valor dos abastecimentos
                       </span>
                       <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
                         {formatBRL(somaBrutaTotal)}
@@ -2950,37 +2952,28 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                       </span>
                     </div>
 
-                    {somaTotalCreditosUsados + somaPagamentosParciais > 0 && <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 block">
-                        2. (-) Créditos Utilizados & Abatidos
-                      </span>
-                      <div className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
-                        - {formatBRL(somaTotalCreditosUsados + somaPagamentosParciais)}
-                      </div>
-                      <span className="text-[11px] text-emerald-700">
-                        Créditos em litros/R$ ({formatBRL(somaTotalCreditosUsados)}) + Pago parcial ({formatBRL(somaPagamentosParciais)})
-                      </span>
-                    </div>}
-
                     <div className="p-4 rounded-xl bg-red-50/80 border border-red-200">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-red-800 block">
-                        {somaTotalCreditosUsados + somaPagamentosParciais > 0 ? '3. (=) Valor Final Após Descontar' : '2. Valor Final a Pagar'}
-                      </span>
-                      <div className="text-2xl font-extrabold text-red-600 mt-1 tabular-nums">
-                        {formatBRL(somaFinalRestanteAPagar)}
-                      </div>
-                      <span className="text-[11px] text-red-600 font-semibold">
-                        Saldo líquido pendente a pagar dos abastecimentos
-                      </span>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-red-800 block">Saldo pendente</span>
+                      <div className="text-2xl font-extrabold text-red-700 mt-1 tabular-nums">{formatBRL(somaFinalRestanteAPagar)}</div>
+                      <span className="text-[11px] text-red-700">Valor que ainda falta pagar</span>
                     </div>
                   </div>
 
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
+                    <div className="font-extrabold text-[#13345B] uppercase tracking-wide text-[11px]">Como chegamos ao saldo</div>
+                    <div className="flex justify-between gap-3"><span>Valor dos abastecimentos</span><strong className="tabular-nums">{formatBRL(somaBrutaTotal)}</strong></div>
+                    {somaAjustesRegistrados !== 0 && <div className="flex justify-between gap-3"><span>Diferença entre valores registrados</span><strong className="tabular-nums">{somaAjustesRegistrados > 0 ? '+ ' : '− '}{formatBRL(Math.abs(somaAjustesRegistrados))}</strong></div>}
+                    {somaTotalCreditosUsados > 0 && <div className="flex justify-between gap-3 text-emerald-700"><span>Créditos usados</span><strong className="tabular-nums">− {formatBRL(somaTotalCreditosUsados)}</strong></div>}
+                    {somaPagamentosParciais > 0 && <div className="flex justify-between gap-3 text-emerald-700"><span>Pagamentos já recebidos</span><strong className="tabular-nums">− {formatBRL(somaPagamentosParciais)}</strong></div>}
+                    <div className="flex justify-between gap-3 border-t border-slate-200 pt-2 font-extrabold text-red-700"><span>Saldo pendente</span><strong className="tabular-nums">{formatBRL(somaFinalRestanteAPagar)}</strong></div>
+                  </div>
+
                   {/* Quadro Explicativo da Conta Geral Realizada */}
-                  <div className="p-4 rounded-xl bg-[#0B1120] text-white text-xs space-y-2">
-                    <div className="flex items-center gap-2 font-extrabold text-blue-400 uppercase tracking-wider text-[11px]">
+                  <details className="p-4 rounded-xl bg-[#0B1120] text-white text-xs space-y-2">
+                    <summary className="flex items-center gap-2 font-extrabold text-blue-400 uppercase tracking-wider text-[11px] cursor-pointer">
                       <Calculator className="w-4 h-4" />
-                      Demonstrativo da Conta Realizada (Resumo Geral)
-                    </div>
+                      Ver detalhes dos créditos e pagamentos
+                    </summary>
 
                     <div className="space-y-1 text-slate-300 font-medium">
                       <div className="flex items-center justify-between">
@@ -2989,6 +2982,8 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                           {formatBRL(somaBrutaTotal)}
                         </span>
                       </div>
+
+                      {somaAjustesRegistrados !== 0 && <div className="flex items-center justify-between"><span>Diferença entre valores registrados:</span><span className="font-bold tabular-nums">{somaAjustesRegistrados > 0 ? '+ ' : '− '}{formatBRL(Math.abs(somaAjustesRegistrados))}</span></div>}
 
                       {somaLitrosS10Usados > 0 && (
                         <div className="flex items-center justify-between text-emerald-300">
@@ -3052,16 +3047,14 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
 
                       <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-sm font-extrabold text-white">
                         <span>
-                          {somaTotalCreditosUsados + somaPagamentosParciais > 0
-                            ? <>CONTA FINAL: {formatBRL(somaBrutaTotal)} − {formatBRL(somaTotalCreditosUsados + somaPagamentosParciais)} =</>
-                            : 'VALOR FINAL A PAGAR:'}
+                          SALDO PENDENTE:
                         </span>
                         <span className="text-amber-400 text-base tabular-nums">
                           {formatBRL(somaFinalRestanteAPagar)}
                         </span>
                       </div>
                     </div>
-                  </div>
+                  </details>
                 </div>
 
                 {/* 2. Detalhamento Individual de Cada Nota / Abastecimento Pendente e Sua Conta */}
@@ -3071,8 +3064,8 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                   </div>
                 ) : (
                   detailedBlocks.map((b) => {
-                    const hasAnyCreditUsed =
-                      b.totalCreditoUsadoCob > 0 || b.valorPagoCob > 0;
+                    const ajusteRegistrado = Number((b.valorFinalAposDescontar + b.totalCreditoUsadoCob + b.valorPagoCob - b.valorBrutoCob).toFixed(2));
+                    const hasAnyCreditUsed = b.totalCreditoUsadoCob > 0 || b.valorPagoCob > 0 || ajusteRegistrado !== 0;
 
                     return (
                       <div
@@ -3276,12 +3269,12 @@ export const EmpresaGerenciarView: React.FC<EmpresaGerenciarViewProps> = ({
                                       </span>
                                     </div>
                                   )}
+                                  {ajusteRegistrado !== 0 && <div className="flex justify-between text-slate-700 font-semibold"><span>Diferença entre valores registrados:</span><span className="tabular-nums">{ajusteRegistrado > 0 ? '+ ' : '− '}{formatBRL(Math.abs(ajusteRegistrado))}</span></div>}
                                 </>
 
                               <div className="pt-1.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 font-extrabold text-slate-900">
                                 <span>
-                                  Conta: {formatBRL(b.valorBrutoCob)} −{' '}
-                                  {formatBRL(b.totalCreditoUsadoCob + b.valorPagoCob)} =
+                                  Saldo pendente:
                                 </span>
                                 <span className="text-red-600 text-sm tabular-nums">
                                   {formatBRL(b.valorFinalAposDescontar)} (Valor Final)
