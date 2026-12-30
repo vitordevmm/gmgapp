@@ -44,10 +44,6 @@ export function printFullReportElement(elementId: string, documentTitle: string)
     <title>${documentTitle}</title>
     ${styleNodes}
     <style>
-      @page {
-        size: A4 portrait;
-        margin: 10mm;
-      }
       html, body {
         margin: 0 !important;
         padding: 0 !important;
@@ -70,20 +66,6 @@ export function printFullReportElement(elementId: string, documentTitle: string)
         overflow: visible !important;
         box-shadow: none !important;
         border: none !important;
-      }
-      table {
-        width: 100% !important;
-        page-break-inside: auto;
-      }
-      thead {
-        display: table-header-group;
-      }
-      tfoot {
-        display: table-footer-group;
-      }
-      tr {
-        page-break-inside: avoid;
-        break-inside: avoid;
       }
       .gmg-print-block {
         page-break-inside: avoid;
