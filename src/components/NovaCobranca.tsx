@@ -322,7 +322,7 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
         setMessage(`Cobrança ${data} registrada. Atualize a tela para consultar os saldos novos.`);
       }
     } catch (cause) {
-      setSaveIssue(describeChargeError(cause));
+      setSaveIssue(describeChargeError(cause, { destinationId: company.id, companies, vehicles }));
     } finally { setSaving(false); }
   };
 

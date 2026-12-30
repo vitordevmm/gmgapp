@@ -1,3 +1,5 @@
+import type { EmpresaRow, VeiculoRow } from '../types/database';
+
 // Mensagens públicas. Nunca repassar details, hint, SQL ou respostas HTTP ao operador.
 const review = 'Volte à cobrança e confira os dados antes de salvar.';
 const support = 'Copie o diagnóstico e envie à manutenção.';
@@ -30,7 +32,13 @@ const database: Record<string, [string, string, string]> = {
   '57014': ['TEMPO-01', 'Operação interrompida pelo banco', uncertain],
 };
 
-export function describeChargeError(cause: unknown) {
+type ChargeDirectory = {
+  destinationId: string;
+  companies: Pick<EmpresaRow, 'id' | 'nome'>[];
+  vehicles: Pick<VeiculoRow, 'placa' | 'empresa_id'>[];
+};
+
+export function describeChargeError(cause: unknown, directory?: ChargeDirectory) {
   const error = cause as { code?: unknown; message?: unknown };
   const message = typeof error?.message === 'string' ? error.message.trim() : '';
   const code = typeof error?.code === 'string' && /^(?:[A-Z0-9]{5}|PGRST\d{3})$/.test(error.code) ? error.code : '';
@@ -38,7 +46,18 @@ export function describeChargeError(cause: unknown) {
     id: 'COB-' + id, title, action, code, time: new Date().toISOString(),
   });
   const plate = /^Placa já vinculada a outra empresa:\s*([A-Z0-9-]{5,8})$/i.exec(message);
-  if (plate) return issue('PLACA-01', `Placa ${plate[1]} já vinculada a outra empresa`, 'Confira a empresa de destino e o cadastro dessa placa antes de salvar.');
+  if (plate) {
+    const number = plate[1].toUpperCase();
+    const ids = new Set(directory?.vehicles
+      .filter(v => v.empresa_id !== directory.destinationId && v.placa?.trim().toUpperCase() === number)
+      .map(v => v.empresa_id));
+    const owners = directory?.companies.filter(c => ids.has(c.id)).map(c => c.nome.trim()).filter(Boolean) ?? [];
+    const target = owners.length === 1 ? `à empresa ${owners[0]}`
+      : owners.length > 1 ? `às empresas ${owners.join(', ')}` : 'a outra empresa';
+    return issue('PLACA-01', `Placa ${number} já vinculada ${target}`,
+      owners.length ? 'Confira a empresa de destino e o cadastro dessa placa antes de salvar.'
+        : 'O nome da empresa não está disponível. Consulte o cadastro de veículos pela placa.');
+  }
   for (const [pattern, id, title, action] of rules) {
     if (pattern.test(message)) return issue(id, title, action);
   }
