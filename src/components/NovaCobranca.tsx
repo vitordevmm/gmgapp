@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import LoadingSkeleton from './LoadingSkeleton';
+import { describeChargeError } from '../lib/cobrancaError';
 import { Calculator, Check, Eye, FileSpreadsheet, Loader2, Printer, Save, Search, Trash2, X } from 'lucide-react';
 import { fetchAllRowsReadOnly, supabase } from '../lib/supabase';
 import { calculateCobranca, type CalculatedFueling, type CreditMode, type FuelPrices } from '../lib/cobrancaCalculation';
@@ -64,6 +65,8 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
   const [reportOpen, setReportOpen] = useState(false);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveIssue, setSaveIssue] = useState<ReturnType<typeof describeChargeError> | null>(null);
+  const [copyStatus, setCopyStatus] = useState('');
   const saveAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
   // RPC validada no projeto de testes e instalada na produção em 14/12/2026.
   const saveEnabled = true;
@@ -205,6 +208,11 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
     }] : [];
   });
   const sourceItems = items.length ? items : manualItems;
+  const diagnostic = saveIssue && [
+    saveIssue.id, saveIssue.title, saveIssue.code, saveIssue.time,
+    creditOptions.find(option => option.value === creditMode)?.label,
+    sourceItems.length + ' abastecimento(s)', 'gmg_registrar_cobranca_v1',
+  ].filter(Boolean).join(' · ');
   const platesInCharge = new Set(sourceItems.map((item) => item.placa.trim().toUpperCase()));
   if (manualPlate) platesInCharge.add(manualPlate.trim().toUpperCase());
   const availablePlateCredits = companyVehicles.filter((vehicle) =>
@@ -279,7 +287,7 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
   const canSave = Boolean(saveEnabled && calculation && company && chargeDate && !volumePrecisionInvalid && !pricePrecisionInvalid && !saving);
   const save = async () => {
     if (!canSave || !calculation || !company) return;
-    setSaving(true); setError(null);
+    setSaving(true); setError(null); setSaveIssue(null); setCopyStatus('');
     try {
       const args = {
         p_empresa_id: company.id,
@@ -314,7 +322,7 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
         setMessage(`Cobrança ${data} registrada. Atualize a tela para consultar os saldos novos.`);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Não foi possível salvar a cobrança.');
+      setSaveIssue(describeChargeError(cause));
     } finally { setSaving(false); }
   };
 
@@ -332,7 +340,7 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"><Trash2 className="w-4 h-4" /> Limpar importação</button>
           <button type="button" onClick={() => setReportOpen(true)} disabled={!calculation}
             className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50 cursor-pointer"><Eye className="w-4 h-4" /> Ver Planilha ({sourceItems.length})</button>
-          <button type="button" disabled={!canSave} onClick={() => setSaveConfirmOpen(true)}
+          <button type="button" disabled={!canSave} onClick={() => { setSaveIssue(null); setSaveConfirmOpen(true); }}
             title={!saveEnabled ? 'Gravação disponível após validação do banco' : undefined}
             className="inline-flex items-center gap-2 rounded-xl bg-[#1D63FF] px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"><Save className="w-4 h-4" /> Salvar Cobrança</button>
         </div>
@@ -457,7 +465,7 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
       </div>
 
       {saveConfirmOpen && calculation && company && <div className="fixed inset-0 z-[75] bg-slate-950/65 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
+        <div role="dialog" aria-modal="true" aria-label="Confirmar cobrança" className="w-full max-w-md max-h-full overflow-y-auto bg-white rounded-2xl shadow-2xl">
           <div className="bg-[#0B1120] text-white px-5 py-4 font-extrabold">Confirmar cobrança</div>
           <div className="p-5 text-sm text-slate-700 space-y-2">
             <p><strong>{company.nome}</strong> · {dateBR(chargeDate)} · {calculation.items.length} abastecimento(s)</p>
@@ -466,9 +474,19 @@ export const NovaCobranca: React.FC<NovaCobrancaProps> = ({ selectedPosto }) => 
             {previousDebt > 0 && <p>Débito anterior da empresa: <strong>{money(previousDebt)}</strong></p>}
             <p>Esta cobrança após créditos: <strong>{money(calculation.valorLiquido)}</strong></p>
             <p className="text-lg font-extrabold text-red-800">Total em aberto: {money(totalOutstanding)}</p>
+            {saveIssue && diagnostic && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-900 space-y-2">
+              <p className="font-bold">{saveIssue.title}</p>
+              <p>{saveIssue.action}</p>
+              <p className="text-xs font-mono select-text break-words">{saveIssue.id} {saveIssue.code && '· ' + saveIssue.code}</p>
+              <button type="button" className="text-xs font-bold underline cursor-pointer" onClick={async () => {
+                try { await navigator.clipboard.writeText(diagnostic); setCopyStatus('Diagnóstico copiado.'); }
+                catch { setCopyStatus(diagnostic); }
+              }}>Copiar diagnóstico</button>
+              {copyStatus && <p className="text-xs break-words select-all">{copyStatus}</p>}
+            </div>}
           </div>
           <div className="bg-slate-50 border-t border-slate-200 p-4 flex justify-end gap-2">
-            <button type="button" onClick={() => setSaveConfirmOpen(false)} disabled={saving} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer">Cancelar</button>
+            <button type="button" onClick={() => setSaveConfirmOpen(false)} disabled={saving} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer">{saveIssue ? 'Voltar e revisar' : 'Cancelar'}</button>
             <button type="button" onClick={() => { void save(); }} disabled={saving} className="rounded-xl bg-[#1D63FF] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer">{saving ? 'Salvando...' : 'Confirmar e salvar'}</button>
           </div>
         </div>
